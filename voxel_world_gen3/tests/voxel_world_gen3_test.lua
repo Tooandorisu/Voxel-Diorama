@@ -1838,6 +1838,33 @@ do
 end
 
 do
+  -- Metal (iOS): BillOffset must not share attribute slot 0 with
+  -- VertexPosition, and GLSL 1.x must never see layout(location)
+  local Scene = use("scene")
+  local hadLove = love
+  love = love or {}
+  local savedG = love.graphics
+  local function sourcesFor(renderer)
+    love.graphics = { getRendererInfo = function() return renderer end }
+    return Scene.shaderSources()
+  end
+  local pin = "#define VOXEL_ATTR_LOC(n) layout(location = n)\n"
+  local bare = "#define VOXEL_ATTR_LOC(n)\n"
+  local function starts(s, p) return s:sub(1, #p) == p end
+  local m = sourcesFor("Metal")
+  T.check(Scene.isMetal() and starts(m[1], pin) and starts(m[2], bare), "Metal tries BillOffset pinned to location 3 first")
+  local gl = sourcesFor("OpenGL")
+  T.check(not Scene.isMetal() and starts(gl[1], bare) and starts(gl[2], pin), "OpenGL tries the plain declaration first")
+  local es = sourcesFor("OpenGL ES")
+  T.check(starts(es[1], bare), "OpenGL ES (Android) tries the plain declaration first")
+  love.graphics = {}
+  T.check(not Scene.isMetal(), "no getRendererInfo: not Metal")
+  T.check(m[1]:find("VOXEL_ATTR_LOC(3) attribute vec2 BillOffset;", 1, true) ~= nil, "BillOffset is declared through the macro")
+  love.graphics = savedG
+  love = hadLove
+end
+
+do
   -- camera turn
   local function cam(yaw)
     return Camera.solve({ fx = 200, fy = 300, fz = 0, pitch = 45, yaw = yaw, fov = 30, scale = 3, width = 900, height = 1600 })
