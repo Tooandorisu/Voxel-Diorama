@@ -55,7 +55,8 @@ uniform float uWindV;   // wind: how far foliage sways (0 = still)
 // someone walks through tall grass, or just did
 uniform vec4 uPartV[12];
 uniform float uPartOn;
-attribute vec2 BillOffset;
+// pinned past the built-ins under Metal (see Scene.shaderSources)
+VOXEL_ATTR_LOC(3) attribute vec2 BillOffset;
 
 vec4 position(mat4 transform_projection, vec4 vertex_position) {
   // mirrored pass: everything flipped through the water's plane (a
@@ -392,15 +393,47 @@ local function send(name, ...)
   if shader:hasUniform(name) then shader:send(name, ...) end
 end
 
+-- BillOffset is the shader's one vertex attribute of its own.  Declared
+-- with no location, LOVE 12's Metal backend (iOS, macOS) translates it to
+-- [[attribute(0)]] -- the slot VertexPosition already holds (VertexTexCoord
+-- has 1, VertexColor 2) -- and Metal refuses the shader: "'attribute' index
+-- '0' is used more than once".  Pinning it to 3 clears that.  GLSL 1.x and
+-- GLSL ES 1.0 (desktop OpenGL, Android GLES2) do not accept
+-- layout(location), so there the macro expands to nothing.  The mesh format
+-- is untouched: LOVE binds attributes by name.
+local function attrLocDefine(pin)
+  return pin and "#define VOXEL_ATTR_LOC(n) layout(location = n)\n"
+              or "#define VOXEL_ATTR_LOC(n)\n"
+end
+
+function Scene.isMetal()
+  local g = love and love.graphics
+  if not (g and g.getRendererInfo) then return false end
+  local ok, name = pcall(g.getRendererInfo)
+  return ok and type(name) == "string" and name:lower():find("metal", 1, true) ~= nil
+end
+
+-- The sources to try, in order: the variant this renderer should take
+-- first, then the other one in case the renderer's name says nothing (a
+-- port that reports something else, a translation layer).
+function Scene.shaderSources()
+  local metal = Scene.isMetal()
+  return { attrLocDefine(metal) .. SHADER, attrLocDefine(not metal) .. SHADER }
+end
+
 function Scene.init()
   if shader ~= nil or shaderErr then return shader ~= nil end
-  local ok, result = pcall(love.graphics.newShader, SHADER)
-  if not ok then
-    shaderErr = tostring(result)
-    return false
+  local firstErr
+  for _, src in ipairs(Scene.shaderSources()) do
+    local ok, result = pcall(love.graphics.newShader, src)
+    if ok and result then
+      shader = result
+      return true
+    end
+    firstErr = firstErr or tostring(result)
   end
-  shader = result
-  return true
+  shaderErr = firstErr
+  return false
 end
 
 function Scene.error() return shaderErr end
